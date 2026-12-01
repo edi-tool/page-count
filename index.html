@@ -418,6 +418,7 @@ footer a[href="https://edi-tool.github.io/"] { display: inline-flex; align-items
                 <li>暫定のページ数を入れます（全角数字でも入ります）。</li>
                 <li>紙の厚さ（0.09〜0.15mm）を選びます。</li>
                 <li>前後のページ数の案と、それぞれの背幅が表示されます。増減が少ないほうに「近い」が付きます。</li>
+                <li>設定を共有するときは、アドレスバーのURLをコピーします。開いた人にも同じページ数・紙の厚さで結果が表示されます。</li>
             </ol>
             <h2>よくある質問</h2>
             <dl>
@@ -426,7 +427,7 @@ footer a[href="https://edi-tool.github.io/"] { display: inline-flex; align-items
                 <dt>上製本（ハードカバー）にも使えますか？</dt>
                 <dd>現在は対応していません。</dd>
                 <dt>入力した数値は送信されますか？</dt>
-                <dd>送信されません。計算はすべてブラウザ内で行います。</dd>
+                <dd>入力や設定変更の際は通信せず、ブラウザ内で計算します。共有URLにはページ数と紙の厚さが含まれ、開くとそのURLが配信サーバーに送られます。</dd>
             </dl>
         </div>
     </details>
@@ -446,18 +447,33 @@ footer a[href="https://edi-tool.github.io/"] { display: inline-flex; align-items
             return (pages / 2) * thickness + 0.8;
         }
 
+        function updateShareUrl(pages, thickness) {
+            const url = new URL(location.href);
+            if (pages) {
+                url.searchParams.set('pages', pages);
+                url.searchParams.set('thickness', thickness);
+            } else if (url.searchParams.has('pages') || url.searchParams.has('thickness')) {
+                url.searchParams.delete('pages');
+                url.searchParams.delete('thickness');
+            }
+            if (url.href !== location.href) history.replaceState(history.state, '', url);
+        }
+
         function calculate() {
             const raw = document.getElementById('pageInput').value.trim();
             const normalized = normalizeNumber(raw);
             const p = Number(normalized);
-            const thickness = parseFloat(document.getElementById('thicknessInput').value);
+            const thicknessValue = document.getElementById('thicknessInput').value;
+            const thickness = parseFloat(thicknessValue);
             const resultsDiv = document.getElementById('results');
+            const validPages = /^\d+$/.test(normalized) && Number.isSafeInteger(p) && p > 0;
+            updateShareUrl(validPages ? p : null, thicknessValue);
 
             if (!raw) {
                 resultsDiv.innerHTML = '';
                 return;
             }
-            if (!/^\d+$/.test(normalized) || p <= 0) {
+            if (!validPages) {
                 resultsDiv.innerHTML = '<div class="option error">正の整数を入力してください</div>';
                 return;
             }
@@ -503,6 +519,18 @@ footer a[href="https://edi-tool.github.io/"] { display: inline-flex; align-items
             </div>`;
 
             resultsDiv.innerHTML = html;
+        }
+
+        const params = new URLSearchParams(location.search);
+        const pageInput = document.getElementById('pageInput');
+        const thicknessInput = document.getElementById('thicknessInput');
+        if (params.has('pages')) {
+            pageInput.value = params.get('pages');
+            const thickness = params.get('thickness');
+            if (Array.from(thicknessInput.options).some(option => option.value === thickness)) {
+                thicknessInput.value = thickness;
+            }
+            calculate();
         }
     </script>
 </body>

@@ -1,20 +1,38 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { read, load } = require('./helpers');
+const { runInNewContext } = require('node:vm');
+const { read } = require('./helpers');
 
-// 入力欄と結果欄だけを持つ最小の document で calculate() を動かす
-function page(pages, thickness = '0.11') {
+// インラインスクリプトを実行し、初期表示と入力時のURL更新を確認する
+function openPage(path = '/') {
+  const source = read('index.html');
+  const options = [...source.matchAll(/<option value="([^"]+)"( selected)?>/g)];
   const els = {
-    pageInput: { value: pages },
-    thicknessInput: { value: thickness },
+    pageInput: { value: '' },
+    thicknessInput: {
+      value: options.find(option => option[2])[1],
+      options: options.map(option => ({ value: option[1] })),
+    },
     results: { innerHTML: '' },
   };
-  const api = load({
-    functions: ['normalizeNumber', 'spineWidth', 'calculate'],
-    globals: { document: { getElementById: (id) => els[id] } },
-  });
+  let url = new URL(path, 'https://example.com');
+  const api = {
+    document: { getElementById: id => els[id] },
+    get location() { return url; },
+    history: { replaceState: (_state, _unused, next) => { url = next; } },
+    URL,
+    URLSearchParams,
+  };
+  runInNewContext(source.match(/<script>([\s\S]*?)<\/script>/)[1], api);
+  return { ...els, api };
+}
+
+function page(pages, thickness = '0.11') {
+  const { pageInput, thicknessInput, results, api } = openPage();
+  pageInput.value = pages;
+  thicknessInput.value = thickness;
   api.calculate();
-  return { ...api, html: els.results.innerHTML, text: els.results.innerHTML.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ') };
+  return { ...api, html: results.innerHTML, text: results.innerHTML.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ') };
 }
 
 test('背幅 = ページ数 ÷ 2 × 紙厚 + 0.8mm（README の計算式）', () => {
@@ -58,6 +76,35 @@ test('不正な入力はエラー、空欄は何も表示しない', () => {
   assert.equal(page('').html, '');
 });
 
-test('外部送信するコードがない', () => {
+test('入力と紙厚の変更を再読み込みなしで共有URLに反映する', () => {
+  const { pageInput, thicknessInput, api } = openPage('/?ref=tools#result');
+  pageInput.value = '１６０';
+  api.calculate();
+  assert.equal(api.location.href, 'https://example.com/?ref=tools&pages=160&thickness=0.11#result');
+  thicknessInput.value = '0.10';
+  api.calculate();
+  assert.equal(api.location.href, 'https://example.com/?ref=tools&pages=160&thickness=0.10#result');
+  pageInput.value = '';
+  api.calculate();
+  assert.equal(api.location.href, 'https://example.com/?ref=tools#result');
+});
+
+test('共有URLを開くとページ数と紙厚を復元して計算する', () => {
+  const { pageInput, thicknessInput, results } = openPage('/?pages=160&thickness=0.09');
+  assert.equal(pageInput.value, '160');
+  assert.equal(thicknessInput.value, '0.09');
+  assert.match(results.innerHTML, /8\.00 mm/);
+});
+
+test('紙厚の省略や不正な紙厚は標準値を使い、不正なページ数は計算しない', () => {
+  for (const path of ['/?pages=160', '/?pages=160&thickness=0.99']) {
+    assert.match(openPage(path).results.innerHTML, /9\.60 mm/);
+  }
+  const { results, api } = openPage('/?pages=-160&thickness=0.09');
+  assert.match(results.innerHTML, /正の整数を入力してください/);
+  assert.equal(api.location.search, '');
+});
+
+test('入力を自動送信するコードがない', () => {
   assert.doesNotMatch(read('index.html'), /\bfetch\(|sendBeacon|XMLHttpRequest|WebSocket/);
 });
